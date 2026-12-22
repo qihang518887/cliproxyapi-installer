@@ -12,6 +12,27 @@ REPO_NAME="CLIProxyAPI"
 INSTALL_DIR="$HOME/cliproxyapi"
 API_URL="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
 SCRIPT_NAME="cliproxyapi-installer"
+scope=--user
+systemd_dir="$HOME/.config/systemd/user"
+target=default.target
+cron_script="$INSTALL_DIR/cpa-install.sh"
+
+configure_cron() {
+    local job='0 4 * * * HOME=/root /bin/bash /root/cliproxyapi/cpa-install.sh >> /root/cliproxyapi/cpa-update.log 2>&1 # cpa-auto-update'
+    temp_file=$(mktemp)
+    local error
+    if ! error=$(LC_ALL=C crontab -l 2>&1 >"$temp_file"); then
+        [[ $error == 'no crontab for '* ]] || { log_error "$error"; return 1; }
+    fi
+    if [[ $1 == --auto-update && ! ${BASH_SOURCE[0]} -ef $cron_script ]]; then
+        install -m 700 -- "${BASH_SOURCE[0]}" "$cron_script"
+    fi
+    {
+        sed '/ # cpa-auto-update$/d' "$temp_file"
+        if [[ $1 == --auto-update ]]; then echo "$job"; fi
+    } | crontab -
+    log_success "Updated root crontab: $1"
+}
 
 # Colors for output
 RED='\033[0;31m'
@@ -290,9 +311,9 @@ show_quick_start() {
         echo -e "   ${CYAN}./cli-proxy-api${NC}"
         echo
         echo -e "${BLUE}5. Or run as a systemd service:${NC}"
-        echo -e "   ${CYAN}systemctl --user enable cliproxyapi.service${NC}"
-        echo -e "   ${CYAN}systemctl --user start cliproxyapi.service${NC}"
-        echo -e "   ${CYAN}systemctl --user status cliproxyapi.service${NC}"
+        echo -e "   ${CYAN}systemctl $scope enable cliproxyapi.service${NC}"
+        echo -e "   ${CYAN}systemctl $scope start cliproxyapi.service${NC}"
+        echo -e "   ${CYAN}systemctl $scope status cliproxyapi.service${NC}"
         echo
         echo -e "${BLUE}6. Read the full documentation:${NC}"
         echo -e "   ${CYAN}https://github.com/router-for-me/CLIProxyAPI${NC}"
@@ -301,9 +322,9 @@ show_quick_start() {
         echo -e "   ${CYAN}./cli-proxy-api${NC}"
         echo
         echo -e "${BLUE}4. Or run as a systemd service:${NC}"
-        echo -e "   ${CYAN}systemctl --user enable cliproxyapi.service${NC}"
-        echo -e "   ${CYAN}systemctl --user start cliproxyapi.service${NC}"
-        echo -e "   ${CYAN}systemctl --user status cliproxyapi.service${NC}"
+        echo -e "   ${CYAN}systemctl $scope enable cliproxyapi.service${NC}"
+        echo -e "   ${CYAN}systemctl $scope start cliproxyapi.service${NC}"
+        echo -e "   ${CYAN}systemctl $scope status cliproxyapi.service${NC}"
         echo
         echo -e "${BLUE}5. Read the full documentation:${NC}"
         echo -e "   ${CYAN}https://github.com/router-for-me/CLIProxyAPI${NC}"
@@ -397,7 +418,7 @@ fetch_release_info() {
     
     local release_info
     if command -v curl >/dev/null 2>&1; then
-        release_info=$(curl -s "$API_URL")
+        release_info=$(curl -fsS "$API_URL") || return 1
     else
         release_info=$(wget -qO- "$API_URL")
     fi
@@ -531,7 +552,7 @@ restore_config() {
 
 # Check if systemd service is running
 is_service_running() {
-    systemctl --user is-active --quiet cliproxyapi.service 2>/dev/null
+    systemctl $scope is-active --quiet cliproxyapi.service 2>/dev/null
 }
 
 # Check if any CLIProxyAPI processes are running
@@ -580,7 +601,7 @@ stop_cliproxyapi_processes() {
 stop_service() {
     if is_service_running; then
         log_info "Stopping CLIProxyAPI service..."
-        systemctl --user stop cliproxyapi.service
+        systemctl $scope stop cliproxyapi.service
         log_success "Service stopped"
     else
         log_info "Service is not running"
@@ -590,28 +611,28 @@ stop_service() {
 # Start systemd service
 start_service() {
     log_info "Starting CLIProxyAPI service..."
-    systemctl --user start cliproxyapi.service
+    systemctl $scope start cliproxyapi.service
     
     # Wait a moment and check if it started successfully
     sleep 2
     if is_service_running; then
         log_success "Service started successfully"
     else
-        log_warning "Service may not have started properly. Check with: systemctl --user status cliproxyapi.service"
+        log_warning "Service may not have started properly. Check with: systemctl $scope status cliproxyapi.service"
     fi
 }
 
 # Restart systemd service
 restart_service() {
     log_info "Restarting CLIProxyAPI service..."
-    systemctl --user restart cliproxyapi.service
+    systemctl $scope restart cliproxyapi.service
     
     # Wait a moment and check if it started successfully
     sleep 2
     if is_service_running; then
         log_success "Service restarted successfully"
     else
-        log_warning "Service may not have started properly. Check with: systemctl --user status cliproxyapi.service"
+        log_warning "Service may not have started properly. Check with: systemctl $scope status cliproxyapi.service"
     fi
 }
 
@@ -619,7 +640,6 @@ restart_service() {
 create_systemd_service() {
     local install_dir="$1"
     local service_file="${install_dir}/cliproxyapi.service"
-    local systemd_dir="$HOME/.config/systemd/user"
     local systemd_service_file="${systemd_dir}/cliproxyapi.service"
     
     log_info "Creating systemd service file..."
@@ -643,21 +663,21 @@ Environment=HOME=$HOME
 ${2:+Environment=GOMEMLIMIT=$2}
 
 [Install]
-WantedBy=default.target
+WantedBy=$target
 EOF
 
     # Copy to systemd user directory
     cp "$service_file" "$systemd_service_file"
     
     # Reload systemd daemon
-    systemctl --user daemon-reload || log_warning "Could not reload systemd daemon (this is normal on first run)"
+    systemctl $scope daemon-reload || log_warning "Could not reload systemd daemon (this is normal on first run)"
 
     log_success "Systemd service file created: $service_file"
     log_success "Systemd service installed: $systemd_service_file"
     log_info "To enable and start the service:"
-    log_info "  systemctl --user enable cliproxyapi.service"
-    log_info "  systemctl --user start cliproxyapi.service"
-    log_info "  systemctl --user status cliproxyapi.service"
+    log_info "  systemctl $scope enable cliproxyapi.service"
+    log_info "  systemctl $scope start cliproxyapi.service"
+    log_info "  systemctl $scope status cliproxyapi.service"
 }
 
 # Copy example config if no existing config and setup main directory structure
@@ -730,7 +750,7 @@ download_file() {
     log_info "Downloading $(basename "$url")..."
     
     if command -v curl >/dev/null 2>&1; then
-        curl -L -o "$output" "$url"
+        curl -fL -o "$output" "$url"
     else
         wget -O "$output" "$url"
     fi
@@ -834,13 +854,8 @@ install_cliproxyapi() {
         log_info "Current CLIProxyAPI version: $current_version"
         is_upgrade=true
         variant=$current_asset_variant
-        current_limit=$(sed -n 's/^Environment=GOMEMLIMIT=//p' "$HOME/.config/systemd/user/cliproxyapi.service" 2>/dev/null || true)
+        current_limit=$(sed -n 's/^Environment=GOMEMLIMIT=//p' "$INSTALL_DIR/cliproxyapi.service" 2>/dev/null || true)
         
-        # Check if service is running before upgrade
-        if is_service_running; then
-            service_was_running=true
-            log_info "Service is currently running and will be restarted after upgrade"
-        fi
     else
         log_info "CLIProxyAPI not installed, performing fresh installation"
     fi
@@ -848,12 +863,26 @@ install_cliproxyapi() {
     limit=${current_limit:-off}
     for option in "$@"; do
         case "$option" in
+            --system) system=true ;;
+            --auto-update|--no-auto-update) cron=$option ;;
             --no-plugin) variant=no-plugin ;;
             --auto-plugin) variant=auto ;;
             --gomemlimit=*) limit=${option#*=} ;;
             *) log_error "Unknown option: $option"; exit 1 ;;
         esac
     done
+    if [[ $system == true ]]; then
+        if systemctl --user is-active --quiet cliproxyapi.service || systemctl --user is-enabled --quiet cliproxyapi.service; then
+            log_error 'Run systemctl --user disable --now cliproxyapi.service first.'
+            exit 1
+        fi
+        use_system
+    fi
+    if [[ $cron == --auto-update ]]; then
+        [[ $scope == --system && -f ${BASH_SOURCE[0]} ]] || { log_error 'Use --system with a local installer.'; exit 1; }
+        command -v crontab >/dev/null || { log_error 'crontab is required.'; exit 1; }
+    fi
+    if [[ $is_upgrade == true ]] && is_service_running; then service_was_running=true; fi
     if [[ $limit == off ]]; then
         limit=""
     elif ! limit=$(normalize_memory_limit "$limit"); then
@@ -879,11 +908,11 @@ install_cliproxyapi() {
     
     # Fetch release info
     local release_info
-    release_info=$(fetch_release_info)
+    release_info=$(fetch_release_info) || { log_error "Failed to fetch $API_URL" >&2; return 1; }
     
     # Extract version and download URL
     local release_data
-    release_data=$(extract_release_info "$release_info" "$os_arch" "$asset_variant")
+    release_data=$(extract_release_info "$release_info" "$os_arch" "$asset_variant") || { log_error "Cannot resolve release for $os_arch ($asset_variant)" >&2; return 1; }
     local version=$(echo "$release_data" | cut -d'|' -f1)
     local download_url=$(echo "$release_data" | cut -d'|' -f2)
     local asset_filename=$(echo "$release_data" | cut -d'|' -f3)
@@ -894,7 +923,8 @@ install_cliproxyapi() {
     # Check if already up to date
     if [[ "$is_upgrade" == true && "$current_version" == "$version" && "$current_asset_variant" == "$asset_variant" ]]; then
         # A limit change does not require downloading the binary again.
-        if [[ "$current_limit" != "$limit" ]]; then
+        if [[ $current_limit != "$limit" || ! -f $systemd_dir/cliproxyapi.service ]] ||
+           ! grep -Fxq "WantedBy=$target" "$INSTALL_DIR/cliproxyapi.service" 2>/dev/null; then
             create_systemd_service "$INSTALL_DIR" "$limit"
             if [[ "$service_was_running" == true ]]; then restart_service; fi
         fi
@@ -911,7 +941,7 @@ install_cliproxyapi() {
         if is_service_running; then
             stop_service
         fi
-        if is_cliproxyapi_running; then
+        if [[ $scope == --user ]] && is_cliproxyapi_running; then
             stop_cliproxyapi_processes
         fi
     fi
@@ -927,7 +957,6 @@ install_cliproxyapi() {
     mkdir -p "$INSTALL_DIR"
     
     # Download and extract
-    local temp_file
     temp_file=$(mktemp)
     
     download_file "$download_url" "$temp_file"
@@ -935,6 +964,7 @@ install_cliproxyapi() {
     
     # Cleanup temp file
     rm -f "$temp_file"
+    temp_file=''
     
     # Make binary executable
     make_executable "$version_dir"
@@ -977,7 +1007,7 @@ install_cliproxyapi() {
         elif is_service_running; then
             log_info "Service is running"
         else
-            log_info "To start the service: systemctl --user start cliproxyapi.service"
+            log_info "To start the service: systemctl $scope start cliproxyapi.service"
         fi
         
         # Check if this is the first time setup (no existing config)
@@ -1030,8 +1060,8 @@ show_status() {
         
         if [[ -f "${INSTALL_DIR}/cliproxyapi.service" ]]; then
             echo "Systemd Service: Available"
-            echo "  To enable: systemctl --user enable cliproxyapi.service"
-            echo "  To start:  systemctl --user start cliproxyapi.service"
+            echo "  To enable: systemctl $scope enable cliproxyapi.service"
+            echo "  To start:  systemctl $scope start cliproxyapi.service"
         else
             echo "Systemd Service: Missing"
         fi
@@ -1077,6 +1107,8 @@ uninstall_cliproxyapi() {
         exit 0
     fi
     
+    if [[ -f $cron_script ]]; then configure_cron --no-auto-update; fi
+    if [[ $scope == --system ]]; then systemctl --system disable --now cliproxyapi.service; fi
     # Remove installation directory
     log_info "Removing CLIProxyAPI installation..."
     rm -rf "$INSTALL_DIR"
@@ -1084,24 +1116,31 @@ uninstall_cliproxyapi() {
     log_success "CLIProxyAPI has been uninstalled successfully"
 }
 
-# Cleanup function on exit
-cleanup() {
-    local temp_files
-    temp_files=$(find /tmp -name "tmp.*" -user "$(whoami)" 2>/dev/null || true)
-    if [[ -n "$temp_files" ]]; then
-        echo "$temp_files" | xargs rm -f 2>/dev/null || true
-    fi
+temp_file=''
+trap 'if [[ -n $temp_file ]]; then rm -f -- "$temp_file"; fi' EXIT
+
+use_system() {
+    [[ $EUID == 0 && $HOME == /root ]] || { log_error 'Run --system as root with HOME=/root.'; exit 1; }
+    scope=--system
+    systemd_dir=/etc/systemd/system
+    target=multi-user.target
 }
 
-# Set up cleanup trap
-trap cleanup EXIT
-
-# Main script logic
 main() {
+    local system=false cron=''
+    if [[ ${1:-} == --no-auto-update && $# == 1 ]]; then
+        configure_cron --no-auto-update
+        return
+    fi
+    if [[ $EUID == 0 ]] && grep -Fxq 'WantedBy=multi-user.target' "$INSTALL_DIR/cliproxyapi.service" 2>/dev/null; then
+        use_system
+    fi
     case "${1:-install}" in
-        "install"|"upgrade"|--no-plugin|--auto-plugin|--gomemlimit=*)
+        "install"|"upgrade"|--system|--auto-update|--no-auto-update|--no-plugin|--auto-plugin|--gomemlimit=*)
             if [[ ${1:-} == install || ${1:-} == upgrade ]]; then shift; fi
             install_cliproxyapi "$@"
+            if [[ $system == true ]]; then systemctl --system enable --now cliproxyapi.service; fi
+            if [[ -n $cron ]]; then configure_cron "$cron"; fi
             ;;
         "status")
             show_status
@@ -1134,7 +1173,7 @@ main() {
                     echo -e "  ${CYAN}./cli-proxy-api${NC}"
                     echo
                     echo -e "${BLUE}Or run as a service:${NC}"
-                    echo -e "  ${CYAN}systemctl --user start cliproxyapi.service${NC}"
+                    echo -e "  ${CYAN}systemctl $scope start cliproxyapi.service${NC}"
                 else
                     echo -e "❌ API Keys: ${RED}NOT CONFIGURED${NC}"
                     echo -e "❌ Status: ${RED}Not ready to run${NC}"
@@ -1183,10 +1222,13 @@ Commands:
   -h, --help         Show this help message
 
 Install and upgrade options (omit to keep the installed no-plugin build and service limit):
+  --system           Enable and start a system service as root (disable the user unit first)
+  --auto-update      Schedule this local installer daily at 04:00 via root Cron (system mode)
+  --no-auto-update   Remove the Cron job; use alone to skip upgrading
   --no-plugin        Force the no-plugin Linux build
   --auto-plugin      Restore automatic platform-based build selection
   --gomemlimit=off   Remove the installer-set memory limit
-  --gomemlimit=SIZE  Set the Go runtime soft memory limit for the systemd user service
+  --gomemlimit=SIZE  Set the Go runtime soft memory limit for the systemd service
                      M/MB/MiB mean MiB; G/GB/GiB mean GiB (case-insensitive)
 
 Description:
